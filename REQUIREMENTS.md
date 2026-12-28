@@ -22,8 +22,6 @@
 - Everything in the Contact-sales form comes from a stranger: the company name, the email address and the note. A separate reader with no tools reads the form. The reader passes on the company name and address only after checking them, and only picks which product the lead asked about from a fixed list. The reader never writes sentences for the assistant, so the note's words never reach the model that can use tools.
 
 ## How I checked Bob's work
-
-### How I checked Bob's work
 In Bob's plan, I checked that every security requirement was covered, that each change was made in the correct file, and that the protected files were not modified.
 
 I said no to changes that would modify the tests folder, assistant/model.py, or the customer data in assistant/crm.py. I also made sure that the company name and email address from the Contact-sales form were checked before being passed to the AI assistant.
