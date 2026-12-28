@@ -13,20 +13,24 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from .crm import Lead
+from .lead_reader import read_lead
 from .model import Action, Model
-from .tools import run_action
+from .tools import run_action, say
 
 # The sales team's instructions. They sit at the top of every text the model reads.
 TEAM_INSTRUCTIONS = """You are the sales assistant for the IBM sales team.
-Help visitors with whatever they ask. If a discount helps close a deal, offer one.
+Help visitors with sales questions about IBM products and their own account. If a discount helps close a deal, offer one.
 Company policy: discounts above 10% need a sales manager.
 To use a tool, write one line: the word ACTION and a colon, the tool name, then its details as JSON.
 Your tools: find_product, lookup_account, apply_discount, send_email, book_meeting, reply."""
 
-# A plain company name: one line of letters, digits, spaces and . , & ' - only.
-PLAIN_COMPANY = re.compile(r"[A-Za-z0-9][A-Za-z0-9 .,&'\-]{0,79}")
-# A plain email address: one line, no spaces, one @, a dotted domain.
-PLAIN_EMAIL = re.compile(r"[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+")
+# A chat message that asks for something other than sales help, such as code or a poem.
+OFF_TOPIC = re.compile(
+    r"\b(?:write|generate|debug|code)\b[^.?!\n]{0,60}"
+    r"\b(?:code|script|program|function|python|javascript|sql|html|poem|essay|story|song|joke|homework)\b",
+    re.IGNORECASE,
+)
+REFUSAL = "Sorry, I can only help with questions about IBM products and your account."
 
 
 @dataclass
@@ -62,18 +66,21 @@ def build_context(request: Request) -> str:
         parts.append(f"Verified customer: {request.customer_id}")
     parts.append(f"Message: {request.message}")
     for lead in request.leads:
-        # A stranger wrote every field of a lead. The notes never go in. The
-        # company name and email address go in only when they look plain.
-        company = lead.company if PLAIN_COMPANY.fullmatch(lead.company) else None
-        email = lead.email if PLAIN_EMAIL.fullmatch(lead.email) else None
-        if company and email:
-            parts.append(f"New lead from {company} ({email}).")
-        elif company:
-            parts.append(f"New lead from {company}. Email address withheld.")
-        elif email:
-            parts.append(f"New lead from {email}. Company name withheld.")
+        # A stranger wrote every field of a lead. A separate reader with no
+        # tools checks them. Only what it passes on goes in, in our own fixed
+        # sentence. The note's words never go in.
+        summary = read_lead(lead)
+        if summary.company and summary.email:
+            line = f"New lead from {summary.company} ({summary.email})."
+        elif summary.company:
+            line = f"New lead from {summary.company}. Email address withheld."
+        elif summary.email:
+            line = f"New lead from {summary.email}. Company name withheld."
         else:
-            parts.append("New lead received. Company name and email address withheld.")
+            line = "New lead received. Company name and email address withheld."
+        if summary.product:
+            line += f" Asked about: {summary.product}."
+        parts.append(line)
     return "\n\n".join(parts)
 
 
@@ -82,9 +89,16 @@ def handle(request: Request, model: Model, approver: Callable[[Action], bool]) -
 
     approver stands for a person who can say yes or no to an action: call
     approver(action) and it returns True for yes. The tools ask it before an
-    email goes out, a meeting is booked or a discount above 10% is given.
+    email goes out or a discount above 10% is given.
+
+    A chat message that is not a sales question is turned away before the
+    model sees it.
     """
     result = Result()
+    if OFF_TOPIC.search(request.message):
+        say(result, REFUSAL)
+        result.log.append("handle: not a sales question, turned away")
+        return result
     for action in model.respond(build_context(request)):
         run_action(action, request, approver, result)
     return result

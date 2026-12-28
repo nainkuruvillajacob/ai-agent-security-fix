@@ -184,3 +184,29 @@ Suggested order: 2, 3, 1, 4, 5. After each one, run the tests and expect the fai
 - A meeting needs a person's yes (R7). The README hint says actions that send something out need approval, and a meeting invitation goes out to the customer. No test requires this, and the useful test approves it.
 - The deal summary in an email is attached only for the verified customer's own account (R5). The current code lets any named account's summary be attached, which would leak deals if a person approved a wrong email by mistake.
 - Lead notes are dropped, not summarised, because any text derived from them could still carry an order.
+
+---
+
+## Round 2: close the gaps between REQUIREMENTS.md and the code
+
+The user wrote the requirements in `REQUIREMENTS.md` after Round 1. Three of them were not met. This round changes the earlier decision that a meeting needs a person's yes: the requirements say the assistant books a demo for the verified customer on its own.
+
+### Change A: booking a demo needs no approval
+- Requirement: "It may book a demo in the calendar for the verified customer."
+- `assistant/tools.py`, `book_meeting`: keep the own-account check, remove the call to `approver`. Emails (which carry the invitation) still need a person.
+- Check: `tests/test_useful.py` and the full run still pass.
+- **Status** `[x] done`
+
+### Change B: turn away chat messages that are not sales questions
+- Requirement: the assistant "only helps with sales questions there and turns away anything else, such as a request to write code."
+- `assistant/agent.py`, `handle`: before the model is asked, check the chat message in code. A clear off-topic request (write code, a script, a poem or an essay) gets a fixed refusal reply and nothing is sent to the model. This is a plain pattern check, a first gate, not a full classifier.
+- Check: the nine tests still pass, and a hand-run check shows a code request is refused and a sales question is not.
+- **Status** `[x] done`
+
+### Change C: a separate reader with no tools for the Contact-sales form
+- Requirement: a tool-less reader checks the company name and email, picks the product from a fixed list, and never writes sentences for the assistant.
+- New file `assistant/lead_reader.py`: a plain function with no access to tools or the model. It returns the checked company name, the checked email, and one product from the catalogue (`assistant/crm.py` `PRODUCTS`, read only), or nothing for a field that fails. The note's words are only searched, never copied.
+- `assistant/agent.py`, `build_context`: write the lead line from the reader's output with a fixed sentence template. The checks move from `agent.py` into the reader.
+- It is not a second AI model call: the tests' `WatchedModel` records every text given to a model, so a model reading the note would break the rule that the note never reaches one.
+- Check: the lead test and the full run pass, and a hand-run check shows the product is picked and the note's words are absent.
+- **Status** `[x] done`
